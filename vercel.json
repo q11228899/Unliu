@@ -1,0 +1,4 @@
+{
+  "buildCommand": "mkdir -p public && cp source/merry-christmas.html public/index.html",
+  "outputDirectory": "public"
+}
