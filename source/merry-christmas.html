@@ -2870,7 +2870,7 @@
   }
 
   /* ---- aurora curtain (shader plane) ---- */
-  var auroraUniforms = { uTime: { value: 0 }, uAlpha: { value: 0 } };
+  var auroraUniforms = { uTime: { value: 0 }, uAlpha: { value: 0 }, uFit: { value: 1 } };
   var aurora = new THREE.Mesh(
     new THREE.PlaneGeometry(110, 34),
     new THREE.ShaderMaterial({
@@ -2882,29 +2882,50 @@
       ].join("\n"),
       fragmentShader: [
         "varying vec2 vUv;",
-        "uniform float uTime; uniform float uAlpha;",
-        "float curtain(vec2 uv, float t, float freq, float amp, float base){",
-        "  float wave = sin(uv.x * freq + t * 0.32 + sin(uv.x * freq * 2.6 - t * 0.21) * 1.25) * 0.5 + 0.5;",
-        "  float bottom = base + amp * wave;",
-        "  float body = smoothstep(bottom, bottom + 0.30, uv.y) * (1.0 - smoothstep(0.52, 1.0, uv.y));",
-        "  float rays = 0.85 + 0.15 * sin(uv.x * 260.0 + sin(uv.x * 44.0 + t * 0.5) * 3.2 + t * 0.9);",
-        "  float edge = smoothstep(bottom, bottom + 0.10, uv.y) * (1.0 - smoothstep(bottom + 0.10, bottom + 0.34, uv.y));",
-        "  return body * rays + edge * 0.5;",
+        "uniform float uTime; uniform float uAlpha; uniform float uFit;",
+        "float h11(float n){ return fract(sin(n * 127.1) * 43758.5453); }",
+        "float vnz(float x){",
+        "  float i = floor(x); float f = fract(x);",
+        "  f = f * f * (3.0 - 2.0 * f);",
+        "  return mix(h11(i), h11(i + 1.0), f);",
+        "}",
+        "/* one aurora curtain: irregular columns of light hanging from a",
+        "   brighter lower hem, dissolving upward into the night sky */",
+        "float curtain(float wx, float y, float t, float seed){",
+        "  float wob = 0.35 * sin(y * 4.5 + t * 0.18 + seed);",
+        "  float n1 = vnz(wx * 0.24 + seed + wob + t * 0.030);",
+        "  float n2 = vnz(wx * 0.62 - seed * 2.0 + wob * 0.6 + t * 0.055);",
+        "  float n3 = vnz(wx * 1.55 + seed * 3.0 - t * 0.045);",
+        "  float n = n1 * 0.46 + n2 * 0.32 + n3 * 0.22;",
+        "  float rays = 0.22 + 0.78 * smoothstep(0.18, 0.82, n);",
+        "  float hem = 0.27 + 0.075 * sin(wx * 1.5 + seed * 3.0 + t * 0.10)",
+        "                  + 0.035 * sin(wx * 3.7 - t * 0.06 + seed);",
+        "  float rise = smoothstep(hem - 0.015, hem + 0.05, y);",
+        "  float fall = exp(-max(0.0, y - hem) * 2.7);",
+        "  float body = rise * fall;",
+        "  float d = (y - hem - 0.015) / 0.055;",
+        "  float hemGlow = exp(-d * d);",
+        "  return body * rays + hemGlow * (0.22 + 0.22 * rays);",
         "}",
         "void main(){",
         "  vec2 uv = vUv;",
-        "  float c1 = curtain(uv, uTime, 8.0, 0.18, 0.21);",
-        "  float c2 = curtain(vec2(uv.x * 0.82 + 0.13, uv.y * 1.12), uTime * 0.74 + 4.0, 11.0, 0.14, 0.27);",
-        "  float grad = smoothstep(0.16, 0.88, uv.x + 0.14 * sin(uTime * 0.09));",
-        "  vec3 teal = vec3(0.02, 0.95, 0.72);",
-        "  vec3 violet = vec3(0.62, 0.24, 1.0);",
-        "  vec3 pink = vec3(0.95, 0.38, 0.85);",
-        "  vec3 col = mix(teal, violet, grad);",
-        "  col = mix(col, pink, smoothstep(0.78, 1.0, uv.x) * 0.55);",
-        "  col = mix(vec3(0.25, 1.0, 0.55), col, smoothstep(0.12, 0.48, uv.y));",
-        "  float sideFade = smoothstep(0.0, 0.10, uv.x) * (1.0 - smoothstep(0.90, 1.0, uv.x));",
-        "  float a = (c1 * 0.62 + c2 * 0.42) * sideFade * uAlpha;",
-        "  gl_FragColor = vec4(col * 0.72, a);",
+        "  float wx = uv.x * 110.0 * uFit;",
+        "  float t = uTime;",
+        "  float c1 = curtain(wx, uv.y, t, 0.0);",
+        "  float c2 = curtain(wx * 1.31 + 4.7, uv.y, t * 0.82 + 3.0, 5.3);",
+        "  float energy = c1 * 0.62 + c2 * 0.44;",
+        "  float right = smoothstep(0.18, 0.92, uv.x + 0.10 * sin(t * 0.05));",
+        "  float high  = smoothstep(0.28, 0.80, uv.y);",
+        "  vec3 green  = vec3(0.30, 1.00, 0.66);",
+        "  vec3 teal   = vec3(0.05, 0.80, 0.78);",
+        "  vec3 violet = vec3(0.46, 0.28, 0.98);",
+        "  vec3 pink   = vec3(0.92, 0.40, 0.84);",
+        "  vec3 col = mix(green, teal, smoothstep(0.0, 0.55, right) * 0.55);",
+        "  col = mix(col, violet, right * (0.30 + 0.60 * high));",
+        "  col = mix(col, pink, smoothstep(0.70, 1.0, uv.x) * high * 0.50);",
+        "  float sideFade = smoothstep(0.0, 0.14, uv.x) * (1.0 - smoothstep(0.86, 1.0, uv.x));",
+        "  float a = energy * sideFade * uAlpha;",
+        "  gl_FragColor = vec4(col, a);",
         "}"
       ].join("\n")
     })
@@ -3846,6 +3867,7 @@
        the green edge), so scale it to the visible frustum */
     var auroraSpan = 2 * (cam.R + 27) * Math.tan(cam.fov * Math.PI / 360);
     aurora.scale.x = Math.max(0.12, Math.min(1, (auroraSpan * camera.aspect) / 110 * 1.02));
+    auroraUniforms.uFit.value = aurora.scale.x;
     treeMat.uniforms.uTime.value = t;
     treeMat.uniforms.uOpenT.value = openT;
     reflectMat.uniforms.uTime.value = t;
@@ -3870,7 +3892,7 @@
     crownGlow.material.opacity = formed * 0.06 * dim;
     auroraUniforms.uTime.value = t;
     auroraUniforms.uAlpha.value = opened
-      ? sstep(3.8, 6.8, openT) * 0.50 : 0;
+      ? sstep(3.8, 6.8, openT) * 0.44 : 0;
     ribUniforms.uTime.value = t;
     ribUniforms.uAlpha.value = formed * 0.95 * Math.min(1, Math.max(0.38, cam.R / 10));
     flyUniforms.uTime.value = t;
