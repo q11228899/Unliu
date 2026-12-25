@@ -4,7 +4,18 @@
   "rewrites": [
     {
       "source": "/:id([A-Za-z0-9]{12})",
-      "destination": "/api/gift?id=:id"
+      "destination": "https://lxhqcxvpcgerdfw8.public.blob.vercel-storage.com/gifts/:id.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/:id([A-Za-z0-9]{12})",
+      "headers": [
+        {
+          "key": "Content-Disposition",
+          "value": "inline"
+        }
+      ]
     }
   ]
 }
