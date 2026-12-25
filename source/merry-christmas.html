@@ -500,6 +500,10 @@
   }
   .lb-btn:hover { border-color: rgba(255,236,195,.95); background: rgba(22,36,80,.75); }
   .lb-btn svg { width: 20px; height: 20px; }
+  /* without left/right an absolute box uses its static position; in a
+     centered flex container that is the middle of the photo */
+  #lbPrev { left: 16px; }
+  #lbNext { right: 16px; }
   body:not(.multi-photo) #lbPrev, body:not(.multi-photo) #lbNext { display: none; }
   body:not(.multi-photo) .lb-caption .lb-count { display: none; }
   #lbClose {
