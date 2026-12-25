@@ -2869,20 +2869,59 @@
     lineGeo.attributes.color.needsUpdate = true;
   }
 
-  /* ---- aurora curtain (shader plane) ---- */
-  var auroraUniforms = { uTime: { value: 0 }, uAlpha: { value: 0 }, uFit: { value: 1 } };
+  /* ---- aurora curtain (shader plane) ----
+     The plane hangs 27 units behind the camera, i.e. IN FRONT of the
+     photo backdrop (34 units), so without help its glow washes over the
+     mountains. Each fragment traces its own ray back onto the backdrop,
+     looks up the skyline height for that column (ridge texture), and the
+     curtain is only lit in the sky above the ridge -> the peaks really
+     occlude the aurora, as they would in the night sky. */
+  var RIDGE_B64 = "uru7vLy9vb6+v7/AwMDAwMDAwMC/v7+/v7++vby8u7q5uLe2tbOysa+urKupqKelpKKhoJ+dnJuamZeWlZSTkZCOjYuKiIaFg4F/fXt6e3t6eHZ1dXV0dHRzc3Nzc3Nzc3R0dHNycXBwb29vcHBwb29ubm1ucHJzdHRzcnJxcXJzdHR0cGplYmNma3F1dnVycXBxcnR1d3h5ent9f4GEhYeJiouMjIyNjY+Slpmam5ydnp+ho6WnqKqtr7Gzt7q8vb6/v8HCxMXGxsXCv7u3tLO0t7zBxcjLztDR0tLT09LS09TV19jY2dnZ2tnZ2NjZ2tvd3+Hi4+Pk5OXm6Onq6w==";
+  var ridgeBytes = (function () {
+    var bin = atob(RIDGE_B64), out = new Uint8Array(bin.length * 4);
+    for (var i = 0; i < bin.length; i++) {
+      var v = bin.charCodeAt(i);
+      out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = v;
+      out[i * 4 + 3] = 255;
+    }
+    return out;
+  })();
+  var ridgeTex = new THREE.DataTexture(ridgeBytes, 256, 1, THREE.RGBAFormat);
+  ridgeTex.wrapS = ridgeTex.wrapT = THREE.ClampToEdgeWrapping;
+  ridgeTex.minFilter = ridgeTex.magFilter = THREE.LinearFilter;
+  ridgeTex.needsUpdate = true;
+
+  var auroraUniforms = {
+    uTime: { value: 0 }, uAlpha: { value: 0 }, uFit: { value: 1 },
+    uRidge: { value: ridgeTex },
+    uCam: { value: new THREE.Vector3() },
+    uBgOrigin: { value: new THREE.Vector3() },
+    uBgRight: { value: new THREE.Vector3(1, 0, 0) },
+    uBgUp: { value: new THREE.Vector3(0, 1, 0) },
+    uBgN: { value: new THREE.Vector3(0, 0, 1) },
+    uRep: { value: new THREE.Vector2(1, 1) },
+    uOff: { value: new THREE.Vector2(0, 0) }
+  };
   var aurora = new THREE.Mesh(
     new THREE.PlaneGeometry(110, 34),
     new THREE.ShaderMaterial({
       uniforms: auroraUniforms,
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       vertexShader: [
-        "varying vec2 vUv;",
-        "void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }"
+        "varying vec2 vUv; varying vec3 vWorld;",
+        "void main(){",
+        "  vUv = uv;",
+        "  vec4 wp = modelMatrix * vec4(position, 1.0);",
+        "  vWorld = wp.xyz;",
+        "  gl_Position = projectionMatrix * viewMatrix * wp;",
+        "}"
       ].join("\n"),
       fragmentShader: [
-        "varying vec2 vUv;",
+        "varying vec2 vUv; varying vec3 vWorld;",
         "uniform float uTime; uniform float uAlpha; uniform float uFit;",
+        "uniform sampler2D uRidge;",
+        "uniform vec3 uCam; uniform vec3 uBgOrigin; uniform vec3 uBgRight; uniform vec3 uBgUp; uniform vec3 uBgN;",
+        "uniform vec2 uRep; uniform vec2 uOff;",
         "float h11(float n){ return fract(sin(n * 127.1) * 43758.5453); }",
         "float vnz(float x){",
         "  float i = floor(x); float f = fract(x);",
@@ -2892,39 +2931,49 @@
         "/* one aurora curtain: irregular columns of light hanging from a",
         "   brighter lower hem, dissolving upward into the night sky */",
         "float curtain(float wx, float y, float t, float seed){",
-        "  float wob = 0.35 * sin(y * 4.5 + t * 0.18 + seed);",
+        "  float wob = 0.35 * sin(y * 22.0 + t * 0.18 + seed);",
         "  float n1 = vnz(wx * 0.24 + seed + wob + t * 0.030);",
         "  float n2 = vnz(wx * 0.62 - seed * 2.0 + wob * 0.6 + t * 0.055);",
         "  float n3 = vnz(wx * 1.55 + seed * 3.0 - t * 0.045);",
         "  float n = n1 * 0.46 + n2 * 0.32 + n3 * 0.22;",
         "  float rays = 0.22 + 0.78 * smoothstep(0.18, 0.82, n);",
-        "  float hem = 0.27 + 0.075 * sin(wx * 1.5 + seed * 3.0 + t * 0.10)",
-        "                  + 0.035 * sin(wx * 3.7 - t * 0.06 + seed);",
-        "  float rise = smoothstep(hem - 0.015, hem + 0.05, y);",
-        "  float fall = exp(-max(0.0, y - hem) * 2.7);",
+        "  float hem = 0.075 + 0.030 * sin(wx * 0.16 + seed * 3.0 + t * 0.10)",
+        "                  + 0.016 * sin(wx * 0.41 - t * 0.06 + seed);",
+        "  float rise = smoothstep(hem - 0.010, hem + 0.028, y);",
+        "  float fall = exp(-max(0.0, y - hem) * 2.5);",
         "  float body = rise * fall;",
-        "  float d = (y - hem - 0.015) / 0.055;",
+        "  float d = (y - hem - 0.012) / 0.032;",
         "  float hemGlow = exp(-d * d);",
         "  return body * rays + hemGlow * (0.22 + 0.22 * rays);",
         "}",
         "void main(){",
-        "  vec2 uv = vUv;",
-        "  float wx = uv.x * 110.0 * uFit;",
+        "  vec3 rd = normalize(vWorld - uCam);",
+        "  float tHit = dot(uBgOrigin - uCam, uBgN) / dot(rd, uBgN);",
+        "  vec3 hit = uCam + rd * tHit;",
+        "  vec3 rel = hit - uBgOrigin;",
+        "  vec2 buv = vec2(dot(rel, uBgRight) / dot(uBgRight, uBgRight),",
+        "                  dot(rel, uBgUp) / dot(uBgUp, uBgUp)) + 0.5;",
+        "  vec2 iuv = buv * uRep + uOff;",
+        "  float ridge = texture2D(uRidge, vec2(clamp(iuv.x, 0.0, 1.0), 0.5)).r;",
+        "  float yRel = iuv.y - ridge;",
+        "  float sky = smoothstep(0.004, 0.045, yRel);",
+        "  float ys = max(yRel, 0.0);",
         "  float t = uTime;",
-        "  float c1 = curtain(wx, uv.y, t, 0.0);",
-        "  float c2 = curtain(wx * 1.31 + 4.7, uv.y, t * 0.82 + 3.0, 5.3);",
+        "  float wx = vUv.x * 110.0 * uFit;",
+        "  float c1 = curtain(wx, ys, t, 0.0);",
+        "  float c2 = curtain(wx * 1.31 + 4.7, ys, t * 0.82 + 3.0, 5.3);",
         "  float energy = c1 * 0.62 + c2 * 0.44;",
-        "  float right = smoothstep(0.18, 0.92, uv.x + 0.10 * sin(t * 0.05));",
-        "  float high  = smoothstep(0.28, 0.80, uv.y);",
+        "  float right = smoothstep(0.18, 0.92, vUv.x + 0.10 * sin(t * 0.05));",
+        "  float high = smoothstep(0.11, 0.40, yRel);",
         "  vec3 green  = vec3(0.30, 1.00, 0.66);",
         "  vec3 teal   = vec3(0.05, 0.80, 0.78);",
         "  vec3 violet = vec3(0.46, 0.28, 0.98);",
         "  vec3 pink   = vec3(0.92, 0.40, 0.84);",
         "  vec3 col = mix(green, teal, smoothstep(0.0, 0.55, right) * 0.55);",
         "  col = mix(col, violet, right * (0.30 + 0.60 * high));",
-        "  col = mix(col, pink, smoothstep(0.70, 1.0, uv.x) * high * 0.50);",
-        "  float sideFade = smoothstep(0.0, 0.14, uv.x) * (1.0 - smoothstep(0.86, 1.0, uv.x));",
-        "  float a = energy * sideFade * uAlpha;",
+        "  col = mix(col, pink, smoothstep(0.70, 1.0, vUv.x) * high * 0.50);",
+        "  float sideFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));",
+        "  float a = energy * sideFade * sky * uAlpha;",
         "  gl_FragColor = vec4(col, a);",
         "}"
       ].join("\n")
@@ -3868,6 +3917,16 @@
     var auroraSpan = 2 * (cam.R + 27) * Math.tan(cam.fov * Math.PI / 360);
     aurora.scale.x = Math.max(0.12, Math.min(1, (auroraSpan * camera.aspect) / 110 * 1.02));
     auroraUniforms.uFit.value = aurora.scale.x;
+    /* the aurora occludes itself against the backdrop: hand the shader the
+       backdrop's live frame (centre, half axes, normal) and its texture remap */
+    auroraUniforms.uCam.value.copy(camera.position);
+    auroraUniforms.uBgOrigin.value.copy(bgPlane.position);
+    var acp = Math.cos(cam.phi), asp = Math.sin(cam.phi);
+    auroraUniforms.uBgRight.value.set(acp * bgPlane.scale.x * 0.5, 0, -asp * bgPlane.scale.x * 0.5);
+    auroraUniforms.uBgUp.value.set(0, bgPlane.scale.y * 0.5, 0);
+    auroraUniforms.uBgN.value.set(asp, 0, acp);
+    auroraUniforms.uRep.value.set(bgTex.repeat.x, bgTex.repeat.y);
+    auroraUniforms.uOff.value.set(bgTex.offset.x, bgTex.offset.y);
     treeMat.uniforms.uTime.value = t;
     treeMat.uniforms.uOpenT.value = openT;
     reflectMat.uniforms.uTime.value = t;
