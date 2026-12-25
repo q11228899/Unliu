@@ -3841,6 +3841,11 @@
     bgPlane.rotation.y = cam.phi;
     aurora.position.set(-Math.sin(cam.phi) * 27, 15.5, -Math.cos(cam.phi) * 27);
     aurora.rotation.y = cam.phi;
+    /* fit the curtain to the viewport width: on a tall phone the wide
+       plane only shows its middle slice (a flat purple haze without
+       the green edge), so scale it to the visible frustum */
+    var auroraSpan = 2 * (cam.R + 27) * Math.tan(cam.fov * Math.PI / 360);
+    aurora.scale.x = Math.max(0.12, Math.min(1, (auroraSpan * camera.aspect) / 110 * 1.02));
     treeMat.uniforms.uTime.value = t;
     treeMat.uniforms.uOpenT.value = openT;
     reflectMat.uniforms.uTime.value = t;
