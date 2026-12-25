@@ -369,6 +369,30 @@
     margin: 10px 0 0; text-align: center; font-size: 12.5px;
     letter-spacing: .08em; color: rgba(226,238,255,.8);
   }
+  .cp-link {
+    display: flex; align-items: center; gap: 8px;
+    margin: 10px 0 0; padding: 6px 6px 6px 10px;
+    border-radius: 14px;
+    background: rgba(255,236,190,.08);
+    border: 1px solid rgba(255,228,175,.24);
+  }
+  .cp-link[hidden] { display: none; }
+  .cp-link-input {
+    flex: 1; min-width: 0; padding: 4px 0;
+    font: inherit; font-size: 12.5px; letter-spacing: .02em;
+    color: #ffeec4; background: transparent; border: none; outline: none;
+    text-overflow: ellipsis;
+  }
+  .cp-link-copy {
+    flex: none; padding: 8px 15px;
+    font: inherit; font-size: 12.5px; font-weight: 600; letter-spacing: .14em; text-indent: .07em;
+    color: #3a2703; cursor: pointer; border: none; border-radius: 999px;
+    background: linear-gradient(180deg, #ffe9b0, #e9bd62 55%, #d29c35);
+    box-shadow: 0 6px 16px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.6);
+    transition: transform .15s ease, filter .2s ease;
+  }
+  .cp-link-copy:hover { filter: brightness(1.06); }
+  .cp-link-copy:active { transform: scale(.97); }
   .cp-preview-btn {
     display: block; margin: 10px auto 0; padding: 6px 14px;
     font: inherit; font-size: 13px; letter-spacing: .18em; cursor: pointer;
@@ -726,13 +750,16 @@
   <div class="cp-foot">
     <button id="exportBtn" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 3v12"></path>
-        <path d="m7 10 5 5 5-5"></path>
-        <path d="M4 21h16"></path>
+        <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path>
+        <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path>
       </svg>
-      导出新页面
+      生成专属链接
     </button>
-    <p class="cp-size" id="cpSize">导出一个独立的 HTML 文件，发给对方打开就能看到</p>
+    <p class="cp-size" id="cpSize">生成一个专属链接，发给对方打开就能看到</p>
+    <div class="cp-link" id="cpLink" hidden>
+      <input class="cp-link-input" id="cpLinkInput" type="text" readonly aria-label="专属链接" />
+      <button class="cp-link-copy" id="cpLinkCopy" type="button">复制</button>
+    </div>
     <button class="cp-preview-btn" id="cpPreview" type="button">回到封面预览</button>
   </div>
 </aside>
@@ -1578,6 +1605,9 @@
   var cpCount = document.getElementById("cpCount");
   var cpSize = document.getElementById("cpSize");
   var exportBtn = document.getElementById("exportBtn");
+  var cpLink = document.getElementById("cpLink");
+  var cpLinkInput = document.getElementById("cpLinkInput");
+  var cpLinkCopy = document.getElementById("cpLinkCopy");
   var cpClose = document.getElementById("cpClose");
   var cpPreview = document.getElementById("cpPreview");
   if (!customPanel) {
@@ -1596,6 +1626,9 @@
     cpCount = document.createElement("p");
     cpSize = document.createElement("p");
     exportBtn = document.createElement("button");
+    cpLink = document.createElement("div");
+    cpLinkInput = document.createElement("input");
+    cpLinkCopy = document.createElement("button");
     cpClose = document.createElement("button");
     cpPreview = document.createElement("button");
   }
@@ -2019,19 +2052,97 @@
         prepared = r;
         prepareDirty = false;
         var mb = r.blob.size / 1048576;
-        cpSize.textContent = "导出文件 " + r.filename + " · 约 " +
+        cpSize.textContent = "当前定制约 " +
           (mb >= 1 ? mb.toFixed(1) + " MB" : Math.round(r.blob.size / 1024) + " KB") +
-          "，发给对方打开就能看到";
+          "，点击生成后可发给对方";
       }).catch(function () {
-        cpSize.textContent = "导出一个独立的 HTML 文件，发给对方打开就能看到";
+        cpSize.textContent = "生成一个专属链接，发给对方打开就能看到";
       });
     }, 650);
   }
+  /* cloud link: every click mints a fresh 12-char id, uploads the
+     standalone snapshot straight to Vercel Blob and shows the short
+     link. The uploaded page is the same read-only copy as before
+     (no customize buttons, no panel), so recipients only watch. */
+  var GIFT_ID_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  var BLOB_API_FALLBACK = 13;
+  function makeGiftId() {
+    var out = "", bytes, c = window.crypto || window.msCrypto;
+    while (out.length < 12) {
+      bytes = new Uint8Array(16);
+      if (c && c.getRandomValues) c.getRandomValues(bytes);
+      else for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      for (var j = 0; j < bytes.length && out.length < 12; j++) {
+        /* 248 = 4 * 62, drop the tail so every character is uniform */
+        if (bytes[j] < 248) out += GIFT_ID_CHARS.charAt(bytes[j] % 62);
+      }
+    }
+    return out;
+  }
+  function uploadGiftHtml(id, html) {
+    var pathname = "gifts/" + id + ".html";
+    var event = {
+      type: "blob.generate-client-token",
+      payload: { pathname: pathname, clientPayload: null, multipart: false }
+    };
+    return fetch("/api/upload", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(event)
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.text().then(function (t) { throw new Error("token " + res.status + " " + t.slice(0, 200)); });
+      }
+      return res.json();
+    }).then(function (data) {
+      var token = data && data.clientToken;
+      if (!token) throw new Error("no client token");
+      var storeId = data.storeId || String(token).split("_")[3] || "";
+      var page = new Blob([html], { type: "text/html; charset=utf-8" });
+      return fetch("https://vercel.com/api/blob/?pathname=" + encodeURIComponent(pathname), {
+        method: "PUT",
+        headers: {
+          "authorization": "Bearer " + token,
+          "x-vercel-blob-store-id": storeId,
+          "x-api-version": String(data.apiVersion || BLOB_API_FALLBACK),
+          "x-vercel-blob-access": "public",
+          "x-content-type": "text/html; charset=utf-8",
+          "x-content-length": String(page.size),
+          "x-api-blob-request-id": storeId + ":" + Date.now() + ":" + Math.random().toString(16).slice(2),
+          "x-api-blob-request-attempt": "0"
+        },
+        body: page
+      });
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.text().then(function (t) { throw new Error("put " + res.status + " " + t.slice(0, 200)); });
+      }
+      return res.json();
+    });
+  }
+  function copyGiftLink() {
+    var text = cpLinkInput && cpLinkInput.value;
+    if (!text) return;
+    var done = function () { toast("链接已复制，发给对方就能打开"); };
+    var fallback = function () {
+      cpLinkInput.focus();
+      cpLinkInput.select();
+      try { document.execCommand("copy"); done(); }
+      catch (e) { toast("复制失败，请手动复制链接"); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  }
+  if (cpLinkCopy) cpLinkCopy.addEventListener("click", copyGiftLink);
   exportBtn.addEventListener("click", function () {
     exportBtn.disabled = true;
     var label = exportBtn.lastChild;
     var oldText = label.textContent;
-    label.textContent = "正在打包…";
+    label.textContent = "正在生成…";
+    if (cpLink) cpLink.hidden = true;
     var seqAtClick = prepareSeq;
     var job = (!prepareDirty && prepared) ? Promise.resolve(prepared) : prepareExport();
     job.then(function (r) {
@@ -2039,18 +2150,17 @@
         prepared = r;
         prepareDirty = false;
       }
-      var a = document.createElement("a");
-      a.href = URL.createObjectURL(r.blob);
-      a.download = r.filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function () {
-        URL.revokeObjectURL(a.href);
-        a.remove();
-      }, 4000);
-      toast("已导出 " + r.filename + "，发给对方打开就能看到");
-    }).catch(function () {
-      toast("导出没成功，再试一次");
+      label.textContent = "正在上传…";
+      var id = makeGiftId();
+      return uploadGiftHtml(id, r.html).then(function () {
+        cpLinkInput.value = location.origin + "/" + id;
+        cpLink.hidden = false;
+        cpSize.textContent = "专属链接已生成，每次生成都会得到一个新链接";
+        toast("专属链接已生成，发给对方就能打开");
+      });
+    }).catch(function (err) {
+      if (window.console && console.warn) console.warn("[gift] link failed:", err);
+      toast("生成链接没成功，再试一次");
     }).then(function () {
       exportBtn.disabled = false;
       label.textContent = oldText;

@@ -1,4 +1,10 @@
 {
   "buildCommand": "mkdir -p public && cp source/merry-christmas.html public/index.html",
-  "outputDirectory": "public"
+  "outputDirectory": "public",
+  "rewrites": [
+    {
+      "source": "/:id([A-Za-z0-9]{12})",
+      "destination": "/api/gift?id=:id"
+    }
+  ]
 }
